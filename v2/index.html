@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SeatSense — Smart Public Seat Availability System</title>
+  <meta name="description" content="Real-time smart seat availability detection for public spaces: parks, bus stands, libraries, hospitals, and railway stations." />
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet" />
+
+  <!-- Font Awesome -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
+
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+
+  <!-- PWA Manifest -->
+  <link rel="manifest" href="manifest.json" />
+  <meta name="theme-color" content="#6366f1" />
+
+  <!-- Firebase -->
+  <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
+
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+  <!-- Ambient Background Blobs -->
+  <div class="ambient-bg">
+    <div class="blob blob-1"></div>
+    <div class="blob blob-2"></div>
+    <div class="blob blob-3"></div>
+  </div>
+
+  <!-- ══════════════════════════════
+       SIDEBAR
+  ══════════════════════════════ -->
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-brand">
+      <div class="brand-icon"><i class="fa-solid fa-chair"></i></div>
+      <div class="brand-text">
+        <span class="brand-name">SeatSense</span>
+        <span class="brand-tagline">Smart Seating</span>
+      </div>
+    </div>
+
+    <div class="sidebar-section-label">Venues</div>
+    <nav class="venue-nav" id="venueNav">
+      <!-- Populated by JS -->
+    </nav>
+
+    <div class="sidebar-section-label">Quick Actions</div>
+    <div class="quick-actions">
+      <button class="qa-btn" id="btnFindSeat" title="Find nearest vacant seat">
+        <i class="fa-solid fa-location-crosshairs"></i>
+        <span>Find Seat</span>
+      </button>
+      <button class="qa-btn" id="btnRefresh" title="Force refresh all sensors">
+        <i class="fa-solid fa-rotate"></i>
+        <span>Refresh</span>
+      </button>
+      <button class="qa-btn" id="btnToggleAdmin" title="Toggle admin mode">
+        <i class="fa-solid fa-screwdriver-wrench"></i>
+        <span>Admin Mode</span>
+      </button>
+      <button class="qa-btn" id="btnNotifications" title="View notifications">
+        <div style="position:relative; display:inline-block;">
+          <i class="fa-solid fa-bell"></i>
+          <span class="notif-badge" id="notifBadge" style="display:none;">0</span>
+        </div>
+        <span>Alerts</span>
+      </button>
+    </div>
+
+    <div class="sidebar-footer">
+      <div class="live-indicator">
+        <span class="live-dot"></span>
+        <span>Live Sensors</span>
+      </div>
+      <div class="last-updated" id="sidebarLastUpdated">Syncing…</div>
+    </div>
+  </aside>
+
+  <!-- Mobile Hamburger -->
+  <button class="hamburger" id="hamburger" aria-label="Toggle sidebar">
+    <i class="fa-solid fa-bars"></i>
+  </button>
+
+  <!-- ══════════════════════════════
+       MAIN CONTENT
+  ══════════════════════════════ -->
+  <main class="main-content">
+
+    <!-- ── TOP HEADER ── -->
+    <header class="top-header">
+      <div class="header-left">
+        <h1 id="headerVenueName">Loading…</h1>
+        <p class="header-subtitle" id="headerVenueDesc">Initializing sensor network…</p>
+      </div>
+      <div class="header-right">
+        <div class="crowd-badge" id="crowdBadge">
+          <i class="fa-solid fa-users"></i>
+          <span id="crowdLabel">—</span>
+        </div>
+        <div class="header-time" id="headerTime"></div>
+      </div>
+    </header>
+
+    <!-- ── STAT CARDS ── -->
+    <section class="stats-row" aria-label="Seat statistics">
+      <div class="stat-card" id="statTotal">
+        <div class="stat-icon" style="background: rgba(99,102,241,0.2); color:#818cf8;">
+          <i class="fa-solid fa-chair"></i>
+        </div>
+        <div class="stat-body">
+          <div class="stat-value" id="statTotalVal">—</div>
+          <div class="stat-label">Total Seats</div>
+        </div>
+      </div>
+      <div class="stat-card" id="statVacant">
+        <div class="stat-icon" style="background: rgba(34,197,94,0.2); color:#22c55e;">
+          <i class="fa-solid fa-circle-check"></i>
+        </div>
+        <div class="stat-body">
+          <div class="stat-value" id="statVacantVal">—</div>
+          <div class="stat-label">Vacant</div>
+        </div>
+      </div>
+      <div class="stat-card" id="statOccupied">
+        <div class="stat-icon" style="background: rgba(239,68,68,0.2); color:#ef4444;">
+          <i class="fa-solid fa-person-seat"></i>
+        </div>
+        <div class="stat-body">
+          <div class="stat-value" id="statOccupiedVal">—</div>
+          <div class="stat-label">Occupied</div>
+        </div>
+      </div>
+      <div class="stat-card" id="statReserved">
+        <div class="stat-icon" style="background: rgba(245,158,11,0.2); color:#f59e0b;">
+          <i class="fa-solid fa-clock"></i>
+        </div>
+        <div class="stat-body">
+          <div class="stat-value" id="statReservedVal">—</div>
+          <div class="stat-label">Reserved</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── ALERT BANNER ── -->
+    <div class="alert-banner hidden" id="alertBanner">
+      <i class="fa-solid fa-triangle-exclamation"></i>
+      <span id="alertText"></span>
+      <button class="alert-close" id="alertClose"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+
+    <!-- Admin Mode Banner -->
+    <div class="admin-banner hidden" id="adminBanner">
+      <i class="fa-solid fa-screwdriver-wrench"></i>
+      <span>Admin Mode Active — Click any seat to toggle its state</span>
+      <button class="alert-close" id="adminBannerClose"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+
+    <!-- ── MAIN GRID (ZONES + ANALYTICS) ── -->
+    <div class="content-grid">
+
+      <!-- LEFT: Seat Map -->
+      <section class="seat-map-section">
+        <div class="section-header">
+          <h2><i class="fa-solid fa-map"></i> Seat Map</h2>
+          <div class="legend">
+            <span class="legend-item"><span class="legend-dot vacant"></span>Vacant</span>
+            <span class="legend-item"><span class="legend-dot occupied"></span>Occupied</span>
+            <span class="legend-item"><span class="legend-dot reserved"></span>Reserved</span>
+            <span class="legend-item"><span class="legend-dot maintenance"></span>Maintenance</span>
+          </div>
+        </div>
+
+        <!-- Zone Tabs -->
+        <div class="zone-tabs" id="zoneTabs"></div>
+
+        <!-- Seat Grid -->
+        <div class="seat-grid-wrapper">
+          <div class="seat-grid" id="seatGrid">
+            <!-- Seats populated by JS -->
+          </div>
+        </div>
+
+        <!-- Zone Stats Bar -->
+        <div class="zone-stats-bar" id="zoneStatsBar">
+          <div class="zone-progress-track">
+            <div class="zone-progress-fill" id="zoneProgressFill"></div>
+          </div>
+          <div class="zone-stats-labels">
+            <span id="zoneOccupancyLabel">0% occupied</span>
+            <span id="zoneVacantLabel">0 seats free</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- RIGHT: Analytics -->
+      <aside class="analytics-section">
+
+        <!-- Occupancy Trend Chart -->
+        <div class="analytics-card">
+          <div class="analytics-card-header">
+            <h3><i class="fa-solid fa-chart-line"></i> 24-Hour Trend</h3>
+            <span class="analytics-badge" id="trendBadge">Live</span>
+          </div>
+          <div class="chart-container">
+            <canvas id="trendChart"></canvas>
+          </div>
+        </div>
+
+        <!-- Hourly Heatmap -->
+        <div class="analytics-card">
+          <div class="analytics-card-header">
+            <h3><i class="fa-solid fa-fire"></i> Peak Hours</h3>
+            <span class="analytics-badge">Today</span>
+          </div>
+          <div class="heatmap-grid" id="heatmapGrid">
+            <!-- populated by JS -->
+          </div>
+          <div class="heatmap-legend">
+            <span>Low</span>
+            <div class="heatmap-scale"></div>
+            <span>High</span>
+          </div>
+        </div>
+
+        <!-- Nearby Venues -->
+        <div class="analytics-card">
+          <div class="analytics-card-header">
+            <h3><i class="fa-solid fa-location-dot"></i> All Venues</h3>
+          </div>
+          <div class="nearby-list" id="nearbyList">
+            <!-- populated by JS -->
+          </div>
+        </div>
+
+      </aside>
+    </div>
+
+  </main>
+
+  <!-- ══════════════════════════════
+       SEAT DETAIL TOOLTIP / MODAL
+  ══════════════════════════════ -->
+  <div class="seat-tooltip" id="seatTooltip">
+    <div class="tooltip-header">
+      <span class="tooltip-seat-id" id="ttSeatId">—</span>
+      <span class="tooltip-state-badge" id="ttStateBadge">—</span>
+    </div>
+    <div class="tooltip-row"><i class="fa-solid fa-clock"></i><span id="ttDuration">—</span></div>
+    <div class="tooltip-row"><i class="fa-solid fa-satellite-dish"></i><span id="ttSensor">Sensor OK</span></div>
+    <div class="tooltip-row"><i class="fa-solid fa-calendar-day"></i><span id="ttLastUpdated">—</span></div>
+  </div>
+
+  <!-- Notification Panel -->
+  <div class="notif-panel hidden" id="notifPanel">
+    <div class="notif-panel-header">
+      <h3>Notifications</h3>
+      <div style="display:flex; gap: 8px;">
+        <button id="btnNotifRead" title="Mark all read"><i class="fa-solid fa-check-double"></i></button>
+        <button id="btnNotifClear" title="Clear all"><i class="fa-solid fa-trash"></i></button>
+        <button id="btnNotifClose"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+    </div>
+    <div class="notif-list" id="notifHistoryList">
+      <!-- Populated by JS -->
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div class="toast-container" id="toastContainer"></div>
+
+  <!-- Admin Login Modal -->
+  <div class="modal-overlay hidden" id="loginModal">
+    <div class="modal-box">
+      <button class="modal-close" id="loginModalClose"><i class="fa-solid fa-xmark"></i></button>
+      <div class="modal-icon" style="color: var(--accent-primary); background: rgba(99,102,241,0.1);"><i class="fa-solid fa-lock"></i></div>
+      <h2>Admin Login</h2>
+      <p style="color: var(--text-muted); margin-bottom: 24px; font-size: 0.9rem;">Sign in to manually manage seat states.</p>
+      <div class="form-group">
+        <input type="email" id="loginEmail" placeholder="Email (admin@seatsense.io)" class="form-input" />
+      </div>
+      <div class="form-group">
+        <input type="password" id="loginPassword" placeholder="Password (admin123)" class="form-input" />
+      </div>
+      <div id="loginError" style="color: #ef4444; font-size: 0.85rem; margin-bottom: 16px; display: none;"></div>
+      <button class="modal-cta" id="btnLoginSubmit" style="background: var(--accent-primary); color: #fff;">Sign In</button>
+    </div>
+  </div>
+
+  <!-- Find Seat Result Modal -->
+  <div class="modal-overlay hidden" id="findSeatModal">
+    <div class="modal-box">
+      <button class="modal-close" id="modalClose"><i class="fa-solid fa-xmark"></i></button>
+      <div class="modal-icon"><i class="fa-solid fa-location-crosshairs"></i></div>
+      <h2>Nearest Vacant Seat</h2>
+      <div class="modal-seat-info" id="modalSeatInfo">
+        <!-- populated by JS -->
+      </div>
+      <button class="modal-cta" id="modalGoBtn">Navigate to Seat</button>
+    </div>
+  </div>
+
+  <!-- Scripts -->
+  <script>
+    window.onerror = function(msg, url, line, col, error) {
+      const err = document.createElement('div');
+      err.style.cssText = 'position:fixed; top:0; left:0; right:0; background:red; color:white; z-index:99999; padding:20px; font-family:monospace; white-space:pre-wrap;';
+      err.textContent = `Error: ${msg}\nLine: ${line}\nCol: ${col}\nStack: ${error ? error.stack : ''}`;
+      document.body.appendChild(err);
+    };
+    window.addEventListener('unhandledrejection', function(event) {
+      const err = document.createElement('div');
+      err.style.cssText = 'position:fixed; top:0; left:0; right:0; background:red; color:white; z-index:99999; padding:20px; font-family:monospace; white-space:pre-wrap;';
+      err.textContent = `Unhandled Promise Rejection: ${event.reason}`;
+      document.body.appendChild(err);
+    });
+  </script>
+  <script src="firebase-config.js"></script>
+  <script src="notifications.js"></script>
+  <script src="data.js"></script>
+  <script src="charts.js"></script>
+  <script src="app.js"></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        // Force unregister old service workers to clear bad cache
+        navigator.serviceWorker.getRegistrations().then(function(registrations) {
+          for(let registration of registrations) {
+            registration.unregister();
+          }
+        }).then(() => {
+          // Register fresh
+          navigator.serviceWorker.register('sw.js?v=2')
+            .then(reg => console.log('Service Worker registered!'))
+            .catch(err => console.log('Service Worker registration failed: ', err));
+        });
+      });
+    }
+  </script>
+</body>
+</html>
