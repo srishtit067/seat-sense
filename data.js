@@ -1,6 +1,7 @@
 /**
  * SeatSense Data Engine
  * Manages venue models, seat states, and IoT simulation logic.
+ * Supports Firebase Firestore for persistence with local fallback.
  */
 
 const SEAT_STATES = {
@@ -80,10 +81,39 @@ const VENUES = [
 class SeatDataStore {
   constructor() {
     this.seatData = {}; // venueId -> zoneId -> seatList
+    this.db = null;
+    this.useFirestore = false;
+    this.listeners = []; // Change listeners for real-time sync
     this.init();
   }
 
   init() {
+    // Try to load from localStorage first (persistence without Firebase)
+    const saved = localStorage.getItem('ss_seatData');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        // Restore Date objects
+        Object.values(parsed).forEach(zones => {
+          Object.values(zones).forEach(seats => {
+            seats.forEach(s => {
+              s.lastUpdated = new Date(s.lastUpdated);
+            });
+          });
+        });
+        this.seatData = parsed;
+        console.log("📂 Loaded seat data from localStorage.");
+        return;
+      } catch (e) {
+        console.warn("Failed to parse saved data, generating fresh.");
+      }
+    }
+
+    // Generate fresh data
+    this.generateFreshData();
+  }
+
+  generateFreshData() {
     VENUES.forEach(venue => {
       this.seatData[venue.id] = {};
       venue.zones.forEach(zone => {
@@ -101,13 +131,133 @@ class SeatDataStore {
           seats.push({
             id: `${zone.id}-${i + 1}`,
             state: state,
-            lastUpdated: new Date(Date.now() - Math.random() * 3600000), // Random time in last hour
+            lastUpdated: new Date(Date.now() - Math.random() * 3600000),
             occupiedDuration: state === SEAT_STATES.OCCUPIED ? Math.floor(Math.random() * 120) : 0
           });
         }
         this.seatData[venue.id][zone.id] = seats;
       });
     });
+    this.persist();
+  }
+
+  /**
+   * Connect to Firestore if available.
+   * Sets up real-time listeners for live sync across tabs/devices.
+   */
+  async connectFirestore() {
+    if (!firebaseReady) return;
+    
+    try {
+      this.db = getFirestore();
+      if (!this.db) return;
+
+      // Check if data exists in Firestore
+      const doc = await this.db.collection('venues').doc('central-park').get();
+      
+      if (!doc.exists) {
+        // Seed Firestore with current local data
+        console.log("🌱 Seeding Firestore with initial data...");
+        await this.seedFirestore();
+      } else {
+        // Load from Firestore
+        console.log("☁️ Loading data from Firestore...");
+        await this.loadFromFirestore();
+      }
+
+      this.useFirestore = true;
+      this.setupRealtimeListeners();
+      console.log("✅ Firestore connected with real-time sync.");
+    } catch (error) {
+      console.warn("⚠️ Firestore connection failed, using local mode:", error);
+      this.useFirestore = false;
+    }
+  }
+
+  async seedFirestore() {
+    const batch = this.db.batch();
+    
+    VENUES.forEach(venue => {
+      venue.zones.forEach(zone => {
+        const seats = this.seatData[venue.id][zone.id];
+        const ref = this.db.collection('venues').doc(venue.id)
+          .collection('zones').doc(zone.id);
+        
+        batch.set(ref, {
+          seats: seats.map(s => ({
+            ...s,
+            lastUpdated: s.lastUpdated.toISOString()
+          }))
+        });
+      });
+
+      // Venue metadata
+      batch.set(this.db.collection('venues').doc(venue.id), {
+        name: venue.name,
+        baseOccupancy: venue.baseOccupancy,
+        updatedAt: new Date().toISOString()
+      });
+    });
+
+    await batch.commit();
+  }
+
+  async loadFromFirestore() {
+    for (const venue of VENUES) {
+      this.seatData[venue.id] = {};
+      for (const zone of venue.zones) {
+        const doc = await this.db.collection('venues').doc(venue.id)
+          .collection('zones').doc(zone.id).get();
+        
+        if (doc.exists) {
+          const data = doc.data();
+          this.seatData[venue.id][zone.id] = data.seats.map(s => ({
+            ...s,
+            lastUpdated: new Date(s.lastUpdated)
+          }));
+        }
+      }
+    }
+    this.persist();
+  }
+
+  setupRealtimeListeners() {
+    VENUES.forEach(venue => {
+      venue.zones.forEach(zone => {
+        this.db.collection('venues').doc(venue.id)
+          .collection('zones').doc(zone.id)
+          .onSnapshot(doc => {
+            if (doc.exists) {
+              const data = doc.data();
+              this.seatData[venue.id][zone.id] = data.seats.map(s => ({
+                ...s,
+                lastUpdated: new Date(s.lastUpdated)
+              }));
+              // Notify listeners
+              this.listeners.forEach(fn => fn(venue.id, zone.id));
+            }
+          });
+      });
+    });
+  }
+
+  /**
+   * Register a change listener for real-time UI updates.
+   */
+  onChange(callback) {
+    this.listeners.push(callback);
+  }
+
+  /**
+   * Persist data to localStorage for offline support.
+   */
+  persist() {
+    try {
+      localStorage.setItem('ss_seatData', JSON.stringify(this.seatData));
+    } catch (e) {
+      // localStorage might be full
+      console.warn("Failed to persist to localStorage");
+    }
   }
 
   getSeats(venueId, zoneId) {
@@ -141,7 +291,32 @@ class SeatDataStore {
       seat.occupiedDuration = 0;
     }
     seat.lastUpdated = new Date();
+    
+    this.persist();
+    this.syncToFirestore(venueId, zoneId);
+    
     return seat;
+  }
+
+  /**
+   * Sync a zone's data to Firestore.
+   */
+  async syncToFirestore(venueId, zoneId) {
+    if (!this.useFirestore || !this.db) return;
+    
+    try {
+      const seats = this.seatData[venueId][zoneId];
+      await this.db.collection('venues').doc(venueId)
+        .collection('zones').doc(zoneId)
+        .set({
+          seats: seats.map(s => ({
+            ...s,
+            lastUpdated: s.lastUpdated.toISOString()
+          }))
+        });
+    } catch (error) {
+      console.warn("Firestore sync failed:", error);
+    }
   }
 
   simulateStep() {
@@ -168,7 +343,14 @@ class SeatDataStore {
         
         changed.push({ venueId: venue.id, zoneId: zone.id, seat });
       }
+
+      // Sync changed zone to Firestore
+      this.syncToFirestore(venue.id, zone.id);
     });
+    
+    // Persist locally
+    this.persist();
+    
     return changed;
   }
 }

@@ -1,0 +1,26 @@
+{
+  "name": "SeatSense",
+  "short_name": "SeatSense",
+  "description": "Smart Public Seat Availability System — Real-time IoT-powered seat detection for parks, bus stands, libraries, hospitals, and railway stations.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0a0c14",
+  "theme_color": "#6366f1",
+  "orientation": "any",
+  "categories": ["utilities", "productivity"],
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

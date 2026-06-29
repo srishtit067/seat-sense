@@ -8,12 +8,35 @@ class AppController {
     this.currentVenue = VENUES[0];
     this.currentZone = VENUES[0].zones[0];
     this.adminMode = false;
+    this.user = null;
     this.updateInterval = null;
     
     this.init();
   }
 
-  init() {
+  async init() {
+    // Try connecting to Firestore
+    await dataStore.connectFirestore();
+
+    // Listen for data changes from Firestore or simulator
+    dataStore.onChange((venueId, zoneId) => {
+      if (this.currentVenue.id === venueId && this.currentZone.id === zoneId) {
+        this.renderStats();
+        this.renderSeatGrid();
+      }
+      this.renderNearbyVenues();
+    });
+
+    // Check Firebase Auth state
+    const auth = getAuth();
+    if (auth) {
+      auth.onAuthStateChanged(user => {
+        this.user = user;
+        if (!user && this.adminMode) {
+          this.toggleAdminMode(); // Turn off if logged out
+        }
+      });
+    }
     this.renderVenueNav();
     this.renderNearbyVenues();
     this.switchVenue(VENUES[0].id);
@@ -70,6 +93,28 @@ class AppController {
     document.getElementById('alertClose').addEventListener('click', () => {
        document.getElementById('alertBanner').classList.add('hidden');
     });
+
+    // Login Modal
+    document.getElementById('loginModalClose').addEventListener('click', () => document.getElementById('loginModal').classList.add('hidden'));
+    document.getElementById('btnLoginSubmit').addEventListener('click', () => this.handleLogin());
+
+    // Notifications Panel
+    document.getElementById('btnNotifications').addEventListener('click', () => {
+      document.getElementById('notifPanel').classList.remove('hidden');
+      notifManager.renderHistoryPanel();
+    });
+    document.getElementById('btnNotifClose').addEventListener('click', () => document.getElementById('notifPanel').classList.add('hidden'));
+    document.getElementById('btnNotifRead').addEventListener('click', () => {
+      notifManager.markAllRead();
+      notifManager.renderHistoryPanel();
+    });
+    document.getElementById('btnNotifClear').addEventListener('click', () => {
+      notifManager.clearHistory();
+      notifManager.renderHistoryPanel();
+    });
+    
+    // Initial UI state
+    notifManager.updateBadge();
   }
 
   /**
@@ -260,6 +305,7 @@ class AppController {
     const list = document.getElementById('nearbyList');
     list.innerHTML = VENUES.map(v => {
       const stats = dataStore.getVenueStats(v.id);
+      const isWatching = notifManager.isWatching(v.id);
       return `
         <div class="nearby-item" onclick="app.switchVenue('${v.id}')">
           <div class="nearby-info">
@@ -269,13 +315,23 @@ class AppController {
               <span class="nearby-dist">${v.distance} away</span>
             </div>
           </div>
-          <div class="nearby-status">
-            <span class="nearby-pct" style="color: ${this.getHealthColor(stats.occupancyPct)}">${stats.occupancyPct}%</span>
-            <span class="nearby-label">Full</span>
+          <div class="nearby-status" style="display:flex; align-items:center; gap: 12px;">
+            <div style="text-align: right;">
+              <span class="nearby-pct" style="color: ${this.getHealthColor(stats.occupancyPct)}">${stats.occupancyPct}%</span>
+              <span class="nearby-label">Full</span>
+            </div>
+            <button class="watch-btn" onclick="event.stopPropagation(); window.app.toggleWatch('${v.id}')" style="background:none; border:none; color: ${isWatching ? 'var(--accent-secondary)' : 'var(--text-dim)'}; cursor:pointer; font-size: 1.1rem;" title="${isWatching ? 'Stop watching' : 'Watch for free seats'}">
+              <i class="fa-solid fa-bell${isWatching ? '' : '-slash'}"></i>
+            </button>
           </div>
         </div>
       `;
     }).join('');
+  }
+
+  toggleWatch(venueId) {
+    notifManager.toggleWatch(venueId);
+    this.renderNearbyVenues();
   }
 
   getHealthColor(pct) {
@@ -285,13 +341,70 @@ class AppController {
   }
 
   toggleAdminMode() {
-    this.adminMode = !this.adminMode;
-    document.getElementById('adminBanner').classList.toggle('hidden', !this.adminMode);
-    document.getElementById('btnToggleAdmin').classList.toggle('active', this.adminMode);
+    const auth = getAuth();
+    
+    if (this.adminMode) {
+      // Turn off admin mode
+      this.adminMode = false;
+      if (auth && this.user) auth.signOut(); // Log out when leaving admin mode
+      
+      document.getElementById('adminBanner').classList.add('hidden');
+      const btn = document.getElementById('btnToggleAdmin');
+      btn.classList.remove('active');
+      btn.style.color = 'var(--text-muted)';
+      btn.style.borderColor = 'var(--glass-border)';
+      btn.innerHTML = '<i class="fa-solid fa-screwdriver-wrench"></i><span>Admin Mode</span>';
+      return;
+    }
+
+    // Turn on admin mode (show modal if not logged in)
+    if (!this.user) {
+      document.getElementById('loginModal').classList.remove('hidden');
+      return;
+    }
+
+    this.activateAdminMode();
+  }
+
+  activateAdminMode() {
+    this.adminMode = true;
+    document.getElementById('adminBanner').classList.remove('hidden');
+    document.getElementById('loginModal').classList.add('hidden');
     
     const btn = document.getElementById('btnToggleAdmin');
-    btn.style.color = this.adminMode ? 'var(--accent-primary)' : 'var(--text-muted)';
-    btn.style.borderColor = this.adminMode ? 'var(--accent-primary)' : 'var(--glass-border)';
+    btn.classList.add('active');
+    btn.style.color = 'var(--accent-primary)';
+    btn.style.borderColor = 'var(--accent-primary)';
+    btn.innerHTML = '<i class="fa-solid fa-right-from-bracket"></i><span>Exit Admin</span>';
+  }
+
+  handleLogin() {
+    const email = document.getElementById('loginEmail').value;
+    const pass = document.getElementById('loginPassword').value;
+    const errEl = document.getElementById('loginError');
+    const auth = getAuth();
+    
+    if (!auth) {
+      // Local fallback mode
+      if (email === 'admin@seatsense.io' && pass === 'admin123') {
+        this.activateAdminMode();
+      } else {
+        errEl.textContent = 'Invalid local credentials';
+        errEl.style.display = 'block';
+      }
+      return;
+    }
+    
+    // Firebase auth
+    auth.signInWithEmailAndPassword(email, pass)
+      .then(() => {
+        errEl.style.display = 'none';
+        this.activateAdminMode();
+      })
+      .catch(error => {
+        errEl.textContent = error.message;
+        errEl.style.display = 'block';
+      });
   }
 
   findNearestSeat() {
@@ -350,6 +463,9 @@ class AppController {
         this.renderSeatGrid();
       }
       
+      // Notify if watched venues became free
+      notifManager.checkAndNotify(changes);
+
       // Always update nearby list as it shows all venues
       this.renderNearbyVenues();
       
